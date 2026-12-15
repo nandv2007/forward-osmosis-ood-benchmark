@@ -1,0 +1,7 @@
+membrane_family,membrane_family_verification,n_labels,n_rows
+Aquaporin_Biomimetic_AQP,Verified_in_Dataset_Description,1,193
+Cellulose_Triacetate_CTA,Verified_in_Dataset_Description,4,305
+NonPA_Polymeric,Unverified_Needs_Source_Paper,2,30
+NonPA_Polymeric,Verified_in_Dataset_Description,3,37
+Polyamide_TFC_PA,Unverified_Needs_Source_Paper,3,31
+Polyamide_TFC_PA,Verified_in_Dataset_Description,4,45

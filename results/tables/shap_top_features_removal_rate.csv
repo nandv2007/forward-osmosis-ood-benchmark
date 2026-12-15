@@ -1,0 +1,34 @@
+feature,mean_abs_shap
+rdkit_LabuteASA,3.7762525
+MB Zeta Potential,2.545608
+Operating Time (h),2.4844317
+proc_is_aquaporin_module,2.22466
+DS Concentration (M),1.539869
+Temperature (⁰C),1.5365261
+Compound MW (g/mol),1.4905
+rdkit_BertzCT,1.2255564
+MB Contact Angle (°),1.1104075
+pKa,0.86891234
+rdkit_BalabanJ,0.749482
+log10_init_conc,0.7287535
+Initial FS pH,0.72547764
+rdkit_MorganOnBits,0.49831742
+rdkit_MolLogP,0.4917929
+Log D (pH=6.5-7),0.435155
+rdkit_HeavyAtomCount,0.34320337
+rdkit_MolWt,0.28824857
+Cross Flow Velocity (cm/s),0.2805198
+Log Kow,0.2761968
+rdkit_NumRotatableBonds,0.21154541
+rdkit_FractionCSP3,0.2093456
+rdkit_MorganDensity,0.1855931
+rdkit_TPSA,0.1719314
+DS MW (g mol-1),0.14761436
+rdkit_RingCount,0.1318373
+Compound Charge,0.10258099
+proc_is_al_fs,0.08030704
+rdkit_NumHAcceptors,0.07804456
+rdkit_NumHDonors,0.056519862
+rdkit_ExactMolWt,0.047124274
+proc_is_modified_mb,0.0320486
+rdkit_AromaticRingCount,0.010809163

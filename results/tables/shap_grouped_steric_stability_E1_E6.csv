@@ -1,0 +1,15 @@
+target,regime,grouped_steric_shap_sum,operating_time_shap,top1_feature,top2_feature,top3_feature
+Removal_Rate,Full_Fit,7.6692023277282715,2.484431743621826,rdkit_LabuteASA,MB Zeta Potential,Operating Time (h)
+Removal_Rate,E1_Random,7.770561695098877,2.4591593742370605,rdkit_LabuteASA,MB Zeta Potential,Operating Time (h)
+Removal_Rate,E2_ChemCluster,8.852848052978516,2.7275025844573975,rdkit_LabuteASA,Operating Time (h),MB Zeta Potential
+Removal_Rate,E3_MemFamily,7.342665195465088,1.8626211881637573,rdkit_LabuteASA,proc_is_aquaporin_module,Operating Time (h)
+Removal_Rate,E4_StrictIntersection,6.373466491699219,1.857674241065979,rdkit_LabuteASA,Operating Time (h),proc_is_aquaporin_module
+Removal_Rate,E5_LOSO_Study,9.467984199523926,2.5554096698760986,rdkit_LabuteASA,Operating Time (h),MB Zeta Potential
+Removal_Rate,E6_SetupGroup,8.098396301269531,3.0809590816497803,rdkit_LabuteASA,Operating Time (h),MB Zeta Potential
+Water_Flux,Full_Fit,0.3515649437904358,0.8011520504951477,MB Zeta Potential,DS Concentration (M),Temperature (⁰C)
+Water_Flux,E1_Random,0.25822722911834717,0.7750953435897827,MB Zeta Potential,DS Concentration (M),Temperature (⁰C)
+Water_Flux,E2_ChemCluster,0.30313631892204285,0.8355033993721008,MB Zeta Potential,DS Concentration (M),Temperature (⁰C)
+Water_Flux,E3_MemFamily,0.22424954175949097,0.286691814661026,Temperature (⁰C),MB Contact Angle (°),MB Zeta Potential
+Water_Flux,E4_StrictIntersection,0.25731372833251953,0.28767943382263184,Temperature (⁰C),DS Concentration (M),MB Contact Angle (°)
+Water_Flux,E5_LOSO_Study,0.2796788811683655,0.6404265761375427,MB Zeta Potential,DS Concentration (M),Temperature (⁰C)
+Water_Flux,E6_SetupGroup,0.2532145380973816,0.938848078250885,MB Zeta Potential,DS Concentration (M),Operating Time (h)

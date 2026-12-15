@@ -1,0 +1,420 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{microtype}
+
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{7pt plus 2pt minus 2pt}
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{2pt}
+
+\begin{document}
+
+\title{Auditing Out-of-Domain Generalization and Uncertainty in Forward Osmosis}
+
+\author{
+\IEEEauthorblockN{Nandhini Venkatesan}
+\IEEEauthorblockA{
+\textit{Department of Computer Science and Engineering}\\
+\textit{Amrita School of Computing}\\
+\textit{Amrita Vishwa Vidyapeetham} \\
+Chennai, India \\
+nandhinivenkatesan07@gmail.com
+}
+\and
+\IEEEauthorblockN{Nirmalraj J}
+\IEEEauthorblockA{
+\textit{Department of Computer Science and Engineering} \\
+\textit{Amrita School of Computing}\\
+\textit{Amrita Vishwa Vidyapeetham} \\
+Chennai, India \\
+jnirmalraj@ch.amrita.edu
+}
+}
+\maketitle
+
+\begin{abstract}
+Machine learning surrogates for forward osmosis (FO) micropollutant rejection and water flux ($J_w$) are typically evaluated with random train--test splits, which can overstate generalization to unseen solutes, membrane chemistries, or setups. Using the \emph{ChemEngML/MP\_FO\_ML} compilation (641 working rows after removing one export/duplicate artifact from the 642-entry repository, 102 micropollutants, 17 membrane labels), we benchmark bounded Ridge regression, Random Forest, XGBoost, and LightGBM against a training-fold mean baseline across six splits: \texttt{E1\_Random}, \texttt{E2\_ChemCluster} (87 Taylor--Butina clusters at distance cutoff $0.40$), \texttt{E3\_MemFamily}, \texttt{E4\_Intersection}, \texttt{E5\_LOSO\_Study}, and \texttt{E6\_SetupGroup} (excluding operating time). Tree ensembles fit flux well under \texttt{E1\_Random} ($R^2 = 0.8728$, $\mathrm{MAE} = 0.87\,\mathrm{LMH}$) and \texttt{E2\_ChemCluster} ($R^2 = 0.8884$, $\mathrm{MAE} = 0.69\,\mathrm{LMH}$), while \texttt{E2\_ChemCluster} removal $R^2$ is $0.4501$ ($\mathrm{MAE} = 8.99\%$; spanning $0.2515$--$0.5667$ across cutoffs $0.25$--$0.50$). Under strict shifts, pooled $R^2$ turns negative except for bounded Ridge on \texttt{E5\_LOSO\_Study} removal ($R^2 = 0.1781$, $\mathrm{MAE} = 10.79\%$), and XGBoost is statistically indistinguishable from or worse than the mean baseline. Conformal and Gaussian process intervals also degrade under domain shift, defining operational boundaries for FO screening.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Forward osmosis, micropollutant rejection, water flux, domain generalization, conformal prediction, applicability domain, SHAP.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Forward osmosis (FO) relies on an osmotic pressure gradient across a semi-permeable membrane to draw water from a feed stream while rejecting trace organic micropollutants, operating at lower hydraulic pressures than pressure-driven membrane processes such as reverse osmosis and nanofiltration \cite{jawad2021,jeong2021}. Because micropollutant rejection and water flux ($J_w$) depend jointly on solute physicochemical properties, membrane active-layer chemistry, draw solution composition, and cross-flow hydrodynamics, machine learning (ML) models are increasingly applied to predict membrane separation outcomes and guide process design \cite{jafari2025,jawad2021,fetanat2021,jeong2021,nguyen2023}.
+
+However, literature-compiled membrane datasets exhibit strong hierarchical grouping across studies, repeated operating conditions, and structurally related micropollutants \cite{jafari2025,jeong2021,vantilborg2022}. In multi-study FO compilations, individual experimental apparatuses or draw-solution runs frequently generate multiple time-series measurements or multiple trace solutes evaluated under identical membrane and hydraulic conditions. Standard random cross-validation distributes correlated rows across both training and test folds, risking optimistic error estimates when models are later applied to new chemicals, membrane formulations, or laboratory setups \cite{tampu2022,huang2021,shankar2020}. If a test fold contains observations from the same experimental setup or source study that appeared in the training fold, tree-based regressors can exploit setup-specific operating levels rather than learning generalizable solute--membrane--flux relationships.
+
+Furthermore, deterministic point predictions without calibrated prediction intervals or applicability-domain (AD) checks offer limited reliability when extrapolating to unfamiliar chemistries or membrane families \cite{angelopoulos2023,barber2021,muratov2020,bajorath2023}. Screening novel micropollutants or candidate membrane formulations in water treatment requires knowing both expected error magnitudes and whether a query lies inside or outside the training envelope.
+
+This study audits generalization, uncertainty calibration, applicability-domain behavior, and attribution stability on the open \emph{ChemEngML/MP\_FO\_ML} benchmark \cite{jafari2025}. Our primary contributions are:
+\begin{enumerate}
+    \item \textbf{Six-Regime Validation Hierarchy:} We evaluate bounded Ridge regression and tree-ensemble models alongside a training-fold mean baseline across random, chemical-cluster, membrane-family, strict unseen-family/unseen-cluster intersection, leave-one-study-out, and setup-grouped splits, reporting pooled metrics, error skill ratios, and per-fold spread.
+    \item \textbf{Provenance and Leakage Audit:} We resolve canonical structures for all 102 micropollutants, inspect 14-character InChIKey connectivity blocks, enforce unique row identifiers, exclude operating time from setup grouping, and audit membrane family assignments against dataset descriptions.
+    \item \textbf{Matched-Fold Uncertainty, AD, and Attribution Analysis:} We compare split, normalized, and group-aware conformal intervals against Gaussian process regression (GPR) across all six splits, evaluate Tanimoto and feature-space AD diagnostics, and contrast held-out versus full-fit TreeSHAP attributions.
+\end{enumerate}
+
+\section{Related Work}
+Data-driven modeling of membrane separation has expanded rapidly from single-study regressions to ensemble trees, neural networks, and explainable surrogates trained on literature compilations for membrane design, flux prediction, and trace organic contaminant rejection \cite{jawad2021,fetanat2021,jeong2021,nguyen2023}. In forward osmosis specifically, Jafari \emph{et al.} \cite{jafari2025} compiled experimental records across 102 micropollutants and 17 membrane designations to model FO separation and process optimization using artificial neural networks and gradient boosting.
+
+Across applied machine learning benchmarks, leakage from grouped, repeated, or correlated observations is a well-documented source of inflated validation scores \cite{tampu2022,roberts2017,kapoor2023,huang2021,shankar2020}. In molecular and environmental modeling, activity cliffs and uneven chemical coverage further complicate generalization to novel scaffolds or experimental protocols \cite{vantilborg2022,muratov2020}. When experimental records are collected across time steps, draw concentrations, or source publications, naive random splits allow models to recognize nearby operating points rather than generalize across domains or studies.
+
+To quantify predictive reliability under distribution shift and finite calibration samples, conformal prediction provides distribution-free intervals without restrictive parametric error assumptions \cite{lei2018,angelopoulos2023,novello2024,nanopoulos2025}, while group-conditional and normalized formulations address subgroup heterogeneity and local difficulty variation \cite{barber2021,romano2020}. Finally, tree-based Shapley additive explanations (TreeSHAP) \cite{lundberg2020} support post-hoc feature attribution, though feature dependence and collinearity among molecular descriptors require careful grouped interpretation \cite{aas2021,molnar2022,chen2020}.
+
+\section{Dataset, Feature Engineering, and Protocol}
+
+\subsection{Dataset Provenance and Membrane Family Audit}
+The published \emph{ChemEngML/MP\_FO\_ML} repository (Zenodo DOI: 10.5281/zenodo.15748192) \cite{jafari2025} describes 642 experiments across 102 micropollutants and 17 membrane designations; after removing spurious export columns and one duplicate/export artifact row during cleaning, our working table contains 641 rows (\texttt{row\_0000}--\texttt{row\_0640}). Implausible feed temperatures ($>45\,^\circ\mathrm{C}$) are set to missing and imputed strictly within training folds. Removal rate is available for $n = 636$ rows and water flux ($J_w$) for $n = 467$ rows.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{fig01_research_methodology.png}
+    \caption{Leak-free benchmark workflow: provenance and membrane audit, structure clustering and 33-feature engineering, six validation regimes, matched-fold uncertainty/AD evaluation, and held-out SHAP attribution.}
+    \label{fig:workflow}
+\end{figure*}
+
+Each membrane label is mapped to one of four chemical families---cellulose triacetate (CTA), polyamide thin-film composite (PA), aquaporin biomimetic (AQP), or non-PA polymeric---and audited against the table's membrane description field (Table~\ref{tab:membrane_audit}). Across the 641 working rows, 580 rows (12 membrane labels) are explicitly verified in the dataset description---305 CTA rows (4 labels), 193 AQP rows (1 label), 45 verified PA rows (4 labels, including sodium-citrate-modified PA where citrate is grafted onto a polyamide active layer via an $\mathrm{Fe}^{3+}$ bridge rather than denoting cellulose acetate), and 37 verified non-PA polymeric rows (3 labels)---while 61 rows (5 lab-fabricated labels across Reference IDs 16 and 19: 31 PA rows across 3 labels and 30 non-PA polymeric rows across 2 labels) are flagged as unverified pending source-paper inspection.
+
+\begin{table}[t]
+\centering
+\caption{Membrane Family Mapping and Provenance Audit (641 Rows)}
+\label{tab:membrane_audit}
+\scriptsize
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\textbf{Assigned Family} & \textbf{Provenance Status} & \textbf{Labels} & \textbf{Rows} \\
+\midrule
+Cellulose Triacetate (CTA) & Verified in description & 4 & 305 \\
+Aquaporin Biomimetic (AQP) & Verified in description & 1 & 193 \\
+Polyamide TFC (PA) & Verified in description & 4 & 45 \\
+Polyamide TFC (PA) & Unverified (Ref. 16, 19) & 3 & 31 \\
+Non-PA Polymeric & Verified in description & 3 & 37 \\
+Non-PA Polymeric & Unverified (Ref. 19) & 2 & 30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Structure Clustering and Feature Engineering}
+Canonical SMILES strings are resolved for all 102/102 micropollutants and encoded as 2048-bit radius-2 Morgan fingerprints (ECFP4-like bit vectors) using RDKit \cite{rogers2010}. Checking 14-character InChIKey connectivity blocks across the 102 resolved compounds identifies two stereoisomeric pairs with identical connectivity: \texttt{VOXZDWNPVJITMN} (\emph{17alpha-Estradiol} and \emph{17beta-estradiol}, both in cluster \texttt{C00}) and \texttt{QGXBDMJGAMFCBF} (\emph{Androsterone} and \emph{Etiocholanolone}, both in cluster \texttt{C06}). Taylor--Butina clustering \cite{butina1999} at a fixed Tanimoto distance cutoff of $0.40$ (similarity $\ge 0.60$) partitions the 102 compounds into 87 structural clusters, keeping each stereoisomer pair within a single cluster.
+
+We construct a 33-feature primary set (\emph{no-Stokes}) comprising: (1) $\log_{10}$-transformed initial micropollutant concentration (\texttt{log10\_init\_conc}), (2) 5 reported solute descriptors (\texttt{Compound MW (g/mol)}, \texttt{Compound Charge}, \texttt{Log D (pH=6.5-7)}, \texttt{Log Kow}, \texttt{pKa}), (3) 16 RDKit 2D molecular descriptors (\texttt{rdkit\_MolWt}, \texttt{rdkit\_ExactMolWt}, \texttt{rdkit\_MolLogP}, \texttt{rdkit\_TPSA}, \texttt{rdkit\_NumHDonors}, \texttt{rdkit\_NumHAcceptors}, \texttt{rdkit\_NumRotatableBonds}, \texttt{rdkit\_RingCount}, \texttt{rdkit\_AromaticRingCount}, \texttt{rdkit\_HeavyAtomCount}, \texttt{rdkit\_FractionCSP3}, \texttt{rdkit\_LabuteASA}, \texttt{rdkit\_BalabanJ}, \texttt{rdkit\_BertzCT}, \texttt{rdkit\_MorganOnBits}, \texttt{rdkit\_MorganDensity}), (4) 5 membrane descriptors (\texttt{MB Contact Angle (°)}, \texttt{MB Zeta Potential}, \texttt{proc\_is\_modified\_mb}, \texttt{proc\_is\_al\_fs}, \texttt{proc\_is\_aquaporin\_module}), and (5) 6 operating variables (\texttt{Initial FS pH}, \texttt{DS MW (g mol-1)}, \texttt{DS Concentration (M)}, \texttt{Operating Time (h)}, \texttt{Cross Flow Velocity (cm/s)}, \texttt{Temperature (⁰C)}). Stokes radius is excluded from the primary feature set.
+
+\subsection{Validation Regimes, Uncertainty, and Attribution}
+Median imputation and standard scaling (\texttt{scikit-learn} \cite{pedregosa2011}) are fit strictly on each training fold with fixed seed $42$. Tree ensembles (\texttt{RandomForest}, \texttt{XGBoost} \cite{chen2016}, and \texttt{LightGBM} \cite{ke2017}) use fixed configurations without hyperparameter tuning, whereas \texttt{Ridge\_Bounded} uses $\alpha = 100.0$ with physical target clipping ($[0, 100]\%$ for removal rate and $[0, 60]\,\mathrm{LMH}$ for water flux) after an initial unregularized linear baseline showed extreme extrapolation error on held-out folds (Tables~\ref{tab:split_taxonomy} and~\ref{tab:model_protocol}, Fig.~\ref{fig:workflow}).
+
+\begin{table}[t]
+\centering
+\caption{Validation Regimes and Primary Shift / Leakage Tested}
+\label{tab:split_taxonomy}
+\scriptsize
+\begin{tabular}{@{}lp{5.7cm}@{}}
+\toprule
+\textbf{Regime} & \textbf{Grouping Rule \& Shift / Leakage Tested} \\
+\midrule
+\texttt{E1\_Random} & 5-fold shuffled CV; in-distribution interpolation. \\
+\texttt{E2\_ChemCluster} & 5-fold grouped by Butina cluster (87 clusters at cutoff $0.40$); unseen solutes. \\
+\texttt{E3\_MemFamily} & Leave-one-family-out (CTA, PA, AQP, non-PA); unseen membrane chemistry. \\
+\texttt{E4\_Intersection} & Held-out family $\times$ cluster pair excluded from train; joint novelty. \\
+\texttt{E5\_LOSO\_Study} & Leave-one-study-out by Reference ID; cross-publication transfer. \\
+\texttt{E6\_SetupGroup} & 5-fold grouped by experimental setup (excl.\ operating time); blocks time leakage. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Estimator Configurations (Fixed Tree Settings; Regularized Ridge)}
+\label{tab:model_protocol}
+\scriptsize
+\begin{tabular}{@{}lp{5.8cm}@{}}
+\toprule
+\textbf{Model} & \textbf{Pipeline / Estimator Settings} \\
+\midrule
+\texttt{MeanBaseline} & Training-fold empirical mean prediction per fold \\
+\texttt{Ridge\_Bounded} & Median imputer + standard scaler; $\alpha = 100.0$, clipped to physical range \\
+\texttt{RandomForest} & Median imputer + standard scaler; 300 trees, max depth 12, min leaf 2 \\
+\texttt{XGBoost} & Median imputer + standard scaler; 300 trees, lr $0.05$, max depth 5, sub/col $0.8$ \\
+\texttt{LightGBM} & Median imputer + standard scaler; 300 trees, lr $0.05$, 23 leaves, sub/col $0.8$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across all six splits (\texttt{E1\_Random}--\texttt{E6\_SetupGroup}), 90\% prediction intervals ($\alpha = 0.10$) use an internal 80/20 split of each training fold into proper training and calibration sets: split conformal with finite-sample quantile adjustment (\texttt{SplitConformal\_XGB}), normalized conformal scaling residuals by Random Forest tree spread (\texttt{NormConformal\_XGB}), group-aware conformal conditioned on membrane family (\texttt{GroupConformal\_XGB}), and Gaussian process regression (\texttt{GPR}, RBF + WhiteKernel) \cite{lei2018,angelopoulos2023,barber2021,romano2020}. Applicability domain is evaluated across all six splits via maximum Tanimoto similarity to training fingerprints and minimum Euclidean distance in standardized 33-feature space, and TreeSHAP values are computed on pipeline-transformed inputs (\texttt{pipe[:-1].transform(X)}) \cite{lundberg2020,aas2021,molnar2022}.
+
+\section{Results and Discussion}
+
+\subsection{Generalization Across Regimes, Fold Spread, and Cluster Sensitivity}
+Table~\ref{tab:pooled_results} and Fig.~\ref{fig:regime_shift} report pooled out-of-fold $R^2$, pooled MAE, MAE skill ratio ($\mathrm{MAE}_{\mathrm{model}} / \mathrm{MAE}_{\mathrm{MeanBaseline}}$), and per-fold MAE standard deviation ($\mathrm{SD}$) across all six splits for the 33-feature set. Under \texttt{E1\_Random}, XGBoost achieves pooled $R^2 = 0.8054$ ($\mathrm{MAE} = 4.42\%$, skill ratio $0.34$, fold SD $0.63$) on removal rate and $R^2 = 0.8422$ ($\mathrm{MAE} = 0.83\,\mathrm{LMH}$, skill ratio $0.22$, fold SD $0.16$) on $J_w$, while LightGBM reaches $R^2 = 0.8728$ ($\mathrm{MAE} = 0.87\,\mathrm{LMH}$, skill ratio $0.23$, fold SD $0.10$) on $J_w$. Under \texttt{E2\_ChemCluster} (87 clusters at distance cutoff $0.40$), XGBoost attains $R^2 = 0.8884$ ($\mathrm{MAE} = 0.69\,\mathrm{LMH}$, skill ratio $0.18$, fold SD $0.65$) on $J_w$ and $R^2 = 0.4501$ ($\mathrm{MAE} = 8.99\%$, skill ratio $0.69$, fold SD $2.06$) on removal rate, with heavier residual tails than in \texttt{E1\_Random} (Fig.~\ref{fig:err_dist}).
+
+\begin{table*}[t]
+\centering
+\caption{Pooled Out-of-Fold $R^2$, Pooled MAE (Skill Ratio vs.\ MeanBaseline), and Per-Fold MAE SD Across Six Regimes}
+\label{tab:pooled_results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccccccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Target}} & \multirow{2}{*}{\textbf{Model}} & \multicolumn{2}{c}{\textbf{E1\_Random}} & \multicolumn{2}{c}{\textbf{E2\_ChemCluster}} & \multicolumn{2}{c}{\textbf{E3\_MemFamily}} & \multicolumn{2}{c}{\textbf{E4\_Intersection}} & \multicolumn{2}{c}{\textbf{E5\_LOSO\_Study}} & \multicolumn{2}{c}{\textbf{E6\_SetupGroup}} \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8} \cmidrule(lr){9-10} \cmidrule(lr){11-12} \cmidrule(lr){13-14}
+ & & $R^2$ & MAE [Skill] (SD) & $R^2$ & MAE [Skill] (SD) & $R^2$ & MAE [Skill] (SD) & $R^2$ & MAE [Skill] (SD) & $R^2$ & MAE [Skill] (SD) & $R^2$ & MAE [Skill] (SD) \\
+\midrule
+\multirow{5}{*}{\shortstack[l]{Removal\\Rate (\%)\\($n=636$;\\E4: $502$)}}
+ & \texttt{MeanBaseline} & $-0.003$ & 12.96 [1.00] (0.62) & $-0.017$ & 13.12 [1.00] (1.08) & $-0.168$ & 13.58 [1.00] (2.79) & $-0.302$ & \textbf{11.01} [1.00] (4.71) & $-0.050$ & 13.32 [1.00] (9.74) & $-0.028$ & 13.09 [1.00] (2.53) \\
+ & \texttt{Ridge\_Bounded} & $0.500$ & 8.94 [0.69] (0.81) & $0.402$ & 10.11 [0.77] (1.12) & $-0.121$ & 13.85 [1.02] (3.93) & $-0.694$ & 12.20 [1.11] (7.71) & \textbf{0.178} & \textbf{10.79} [0.81] (9.69) & $0.322$ & 10.28 [0.79] (1.73) \\
+ & \texttt{RandomForest} & $0.776$ & 5.01 [0.39] (0.70) & $0.417$ & 9.10 [0.69] (2.69) & \textbf{-0.098} & \textbf{13.55} [1.00] (5.15) & $-0.412$ & 11.25 [1.02] (6.28) & $-0.289$ & 14.99 [1.13] (10.29) & $0.402$ & 8.16 [0.62] (2.23) \\
+ & \texttt{XGBoost} & \textbf{0.805} & \textbf{4.42} [0.34] (0.63) & $0.450$ & \textbf{8.99} [0.69] (2.06) & $-0.181$ & 14.04 [1.03] (6.07) & $-0.716$ & 12.28 [1.12] (7.71) & $-0.466$ & 15.72 [1.18] (11.15) & \textbf{0.471} & 7.36 [0.56] (2.09) \\
+ & \texttt{LightGBM} & $0.805$ & 4.66 [0.36] (0.60) & \textbf{0.454} & 9.23 [0.70] (1.72) & $-0.175$ & 14.10 [1.04] (5.12) & $-0.864$ & 12.59 [1.14] (8.14) & $-0.538$ & 15.82 [1.19] (12.20) & $0.461$ & \textbf{7.34} [0.56] (2.44) \\
+\midrule
+\multirow{5}{*}{\shortstack[l]{Water Flux,\\$J_w$ (LMH)\\($n=467$;\\E4: $310$)}}
+ & \texttt{MeanBaseline} & $-0.003$ & 3.83 [1.00] (0.12) & $-0.002$ & 3.83 [1.00] (0.27) & \textbf{-0.382} & \textbf{4.73} [1.00] (1.30) & \textbf{-0.389} & \textbf{4.80} [1.00] (1.90) & $-0.094$ & 4.08 [1.00] (2.50) & $-0.135$ & 4.14 [1.00] (1.06) \\
+ & \texttt{Ridge\_Bounded} & $0.421$ & 2.59 [0.68] (0.16) & $0.363$ & 2.71 [0.71] (0.24) & $-1.037$ & 5.60 [1.18] (1.50) & $-1.217$ & 5.67 [1.18] (2.99) & $-0.243$ & 4.28 [1.05] (2.97) & $0.087$ & 3.51 [0.85] (0.94) \\
+ & \texttt{RandomForest} & $0.869$ & \textbf{0.82} [0.21] (0.12) & $0.853$ & 0.83 [0.22] (0.65) & $-2.499$ & 7.70 [1.63] (1.12) & $-2.211$ & 7.33 [1.53] (3.02) & $-0.081$ & 3.86 [0.95] (2.75) & $-0.065$ & 3.90 [0.94] (1.38) \\
+ & \texttt{XGBoost} & $0.842$ & 0.83 [0.22] (0.16) & $0.888$ & \textbf{0.69} [0.18] (0.65) & $-2.479$ & 7.61 [1.61] (1.37) & $-2.269$ & 7.35 [1.53] (3.46) & $-0.045$ & \textbf{3.81} [0.93] (2.05) & $0.065$ & 3.70 [0.89] (1.25) \\
+ & \texttt{LightGBM} & \textbf{0.873} & 0.87 [0.23] (0.10) & \textbf{0.889} & 0.81 [0.21] (0.48) & $-1.897$ & 7.21 [1.52] (1.43) & $-1.887$ & 7.15 [1.49] (3.02) & \textbf{-0.031} & 4.05 [0.99] (2.61) & \textbf{0.153} & \textbf{3.21} [0.78] (1.08) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Sensitivity analysis across Taylor--Butina distance cutoffs ($0.25$ to $0.50$, Table~\ref{tab:cluster_sens}) shows that \texttt{E2\_ChemCluster} removal $R^2$ for XGBoost varies across cutoffs ($0.2515$ at cutoff $0.25$, $0.5667$ at cutoff $0.35$, $0.4501$ at cutoff $0.40$, and $0.5498$ at cutoff $0.50$), while flux $R^2$ stays high ($0.8678$--$0.9195$). Because 87 clusters span 102 compounds, chemical-cluster holdout closely approximates single-compound holdout while grouping close structural analogs.
+
+\begin{table}[t]
+\centering
+\caption{XGBoost \texttt{E2\_ChemCluster} Sensitivity Across Butina Cutoffs}
+\label{tab:cluster_sens}
+\scriptsize
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+\textbf{Cutoff (Sim $\ge$)} & \textbf{Clusters} & \textbf{Removal $R^2$} & \textbf{Removal MAE} & \textbf{Flux $R^2$ / MAE} \\
+\midrule
+0.25 (0.75) & 98 & 0.2515 & 9.70\% & 0.9094 / 0.67 \\
+0.30 (0.70) & 96 & 0.4969 & 8.59\% & 0.8838 / 0.73 \\
+0.35 (0.65) & 92 & 0.5667 & 7.94\% & 0.8678 / 0.76 \\
+0.40 (0.60) & 87 & 0.4501 & 8.99\% & 0.8884 / 0.69 \\
+0.45 (0.55) & 82 & 0.5107 & 8.66\% & 0.8842 / 0.86 \\
+0.50 (0.50) & 74 & 0.5498 & 8.03\% & 0.9195 / 0.66 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Under \texttt{E6\_SetupGroup} (excluding operating time), $J_w$ pooled $R^2$ drops to $0.0654$ for XGBoost and $0.1526$ for LightGBM (fold MAE SD $1.25$ and $1.08\,\mathrm{LMH}$), which is consistent with within-setup time-series overlap inflating random and chemical-split flux accuracy, whereas removal rate retains positive pooled $R^2 = 0.4711$ ($\mathrm{MAE} = 7.36\%$, fold SD $2.09$) for XGBoost. On removal rate under \texttt{E5\_LOSO\_Study}, \texttt{Ridge\_Bounded} reaches pooled $R^2 = 0.1781$ ($\mathrm{MAE} = 10.79\%$), outperforming boosted trees ($R^2 = -0.289$ to $-0.538$) and suggesting that strong regularization with physical clipping can limit cross-study variance relative to tree splits on small study holdouts. Negative pooled $R^2$ means predictions have higher squared error than predicting the pooled test-set mean; even \texttt{MeanBaseline} can have negative pooled $R^2$ when training-fold means differ from the pooled test mean. Paired Wilcoxon signed-rank tests on per-fold MAE between \texttt{MeanBaseline} and \texttt{XGBoost} show no significant difference on removal rate in \texttt{E3\_MemFamily} ($n=4$ folds, underpowered with minimum possible $p = 0.125$; $12.21$ vs.\ $11.60\%$, $p = 0.6250$), \texttt{E4\_Intersection} ($n=70$ overlapping folds treated as independent for testing, $11.37$ vs.\ $11.99\%$, $p = 0.8999$), or \texttt{E5\_LOSO\_Study} ($n=18$, $14.68$ vs.\ $16.10\%$, $p = 0.8650$), nor on $J_w$ in \texttt{E3\_MemFamily} ($n=4$, $5.00$ vs.\ $7.00\,\mathrm{LMH}$, $p = 0.1250$) or \texttt{E5\_LOSO\_Study} ($n=17$, $4.61$ vs.\ $4.60\,\mathrm{LMH}$, $p = 0.8900$, statistically indistinguishable), while \texttt{MeanBaseline} has lower fold MAE than \texttt{XGBoost} on $J_w$ in \texttt{E4\_Intersection} ($n=47$, $4.82$ vs.\ $8.20\,\mathrm{LMH}$, $p < 10^{-4}$).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig02_regime_shift_R2_E1_E6.png}
+    \caption{Pooled out-of-fold $R^2$ across all six validation regimes (\texttt{E1\_Random}--\texttt{E6\_SetupGroup}) for removal rate and water flux ($J_w$).}
+    \label{fig:regime_shift}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig03_error_distribution.png}
+    \caption{Residual error distribution comparing \texttt{E1\_Random} against \texttt{E2\_ChemCluster} for XGBoost removal rate predictions.}
+    \label{fig:err_dist}
+\end{figure}
+
+\subsection{Uncertainty Calibration Across All Regimes and Applicability Domain}
+Table~\ref{tab:uq_all} and Fig.~\ref{fig:uq_all_fig} summarize empirical 90\% interval coverage and mean width across all six splits. On removal rate under \texttt{E1\_Random}, \texttt{SplitConformal\_XGB} ($0.928$, width $27.0\%$), \texttt{NormConformal\_XGB} ($0.890$, width $21.9\%$), \texttt{GroupConformal\_XGB} ($0.937$, width $33.0\%$), and \texttt{GPR} ($0.925$, width $27.9\%$) track nominal 90\% coverage. Under \texttt{E2\_ChemCluster}, \texttt{SplitConformal\_XGB} drops to $0.753$ coverage (width $28.0\%$), while \texttt{NormConformal\_XGB} reaches $0.903$ (widening to $43.7\%$) and \texttt{GPR} reaches $0.843$ (width $42.7\%$). For water flux, unclipped \texttt{NormConformal\_XGB} produces wide intervals under shift ($38.6\,\mathrm{LMH}$ in \texttt{E2\_ChemCluster} and $111.0$--$346.4\,\mathrm{LMH}$ across \texttt{E3\_MemFamily}--\texttt{E6\_SetupGroup}) due to small Random Forest tree spread denominators without physical range clipping; flooring spread and clipping intervals to $[0, 60]\,\mathrm{LMH}$ (and $[0, 100]\%$ for removal rate) is needed in deployment. Also, \texttt{GroupConformal\_XGB} equals \texttt{SplitConformal\_XGB} in \texttt{E3\_MemFamily} and \texttt{E4\_Intersection} because the held-out membrane family is absent from the calibration set by construction, causing fallback to the global conformal quantile.
+
+\begin{table}[t]
+\centering
+\caption{Empirical 90\% Coverage (and Mean Width) Across All Six Splits}
+\label{tab:uq_all}
+\scriptsize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Target \& Split} & \textbf{SplitConf} & \textbf{NormConf} & \textbf{GroupConf} & \textbf{GPR} \\
+\midrule
+Removal \texttt{E1\_Random} & 0.928 (27.0) & 0.890 (21.9) & 0.937 (33.0) & 0.925 (27.9) \\
+Removal \texttt{E2\_ChemCluster} & 0.753 (28.0) & 0.903 (43.7) & 0.766 (33.8) & 0.843 (42.7) \\
+Removal \texttt{E3\_MemFamily} & 0.542 (26.8) & 0.764 (36.7) & 0.542 (26.8) & 0.844 (48.6) \\
+Removal \texttt{E4\_Intersection} & 0.663 (28.4) & 0.847 (40.2) & 0.663 (28.4) & 0.837 (51.1) \\
+Removal \texttt{E5\_LOSO\_Study} & 0.579 (26.0) & 0.849 (46.1) & 0.635 (35.3) & 0.868 (51.2) \\
+Removal \texttt{E6\_SetupGroup} & 0.844 (26.8) & 0.874 (27.3) & 0.907 (42.1) & 0.873 (33.8) \\
+$J_w$ \texttt{E1\_Random} & 0.914 (9.26) & 0.916 (8.87) & 0.904 (7.83) & 0.901 (10.16) \\
+$J_w$ \texttt{E2\_ChemCluster} & 0.914 (8.79) & 0.959 (38.58) & 0.803 (7.02) & 0.929 (12.18) \\
+$J_w$ \texttt{E3\_MemFamily} & 0.154 (9.40) & 0.850 (111.0) & 0.154 (9.40) & 0.546 (12.86) \\
+$J_w$ \texttt{E4\_Intersection} & 0.184 (8.15) & 0.961 (125.8) & 0.184 (8.15) & 0.477 (12.21) \\
+$J_w$ \texttt{E5\_LOSO\_Study} & 0.424 (6.72) & 0.987 (346.4) & 0.411 (7.41) & 0.752 (14.34) \\
+$J_w$ \texttt{E6\_SetupGroup} & 0.715 (9.39) & 0.966 (229.0) & 0.630 (8.80) & 0.824 (12.14) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig04_uncertainty_all_splits.png}
+    \caption{Empirical 90\% coverage and interval width across all six splits (\texttt{E1\_Random}--\texttt{E6\_SetupGroup}) on removal rate.}
+    \label{fig:uq_all_fig}
+\end{figure}
+
+In Table~\ref{tab:ad_all} and Fig.~\ref{fig:ad_diag}, under \texttt{E2\_ChemCluster} removal rate, 339 of 636 observations have maximum training-set Tanimoto similarity $\ge 0.35$ (mean error $10.84\%$) and 297 have similarity $< 0.35$ (mean error $6.88\%$), with pooled Spearman $\rho = +0.0716$ (mean fold $\rho = +0.0704$). Small counts below $0.35$ in \texttt{E6\_SetupGroup} ($n = 1$) or \texttt{E1\_Random} ($n = 3$) are too small to interpret reliably. Because chemical similarity alone does not capture membrane or operating shifts, standardized feature-space nearest-neighbor distance shows stronger positive error correlation on several splits (e.g., pooled $\rho = +0.2809$ in \texttt{E3\_MemFamily} and $+0.4394$ in \texttt{E6\_SetupGroup} for removal rate; $+0.5461$ in \texttt{E2\_ChemCluster} for $J_w$).
+
+\begin{table*}[t]
+\centering
+\caption{Applicability Domain Spearman Correlations ($\rho$) and Tanimoto Threshold ($0.35$) Sample Counts / MAE Across Splits}
+\label{tab:ad_all}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Target} & \textbf{Split} & \textbf{Pooled Tan. $\rho$} & \textbf{Fold Tan. $\rho$} & \textbf{Pooled Feat-NN $\rho$} & \textbf{Fold Feat-NN $\rho$} & \textbf{$n$ ($\ge 0.35$ / $< 0.35$)} & \textbf{MAE ($\ge 0.35$ / $< 0.35$)} \\
+\midrule
+Removal (\%) & \texttt{E1\_Random} & $-0.1524$ & $-0.1454$ & $+0.2383$ & $+0.2285$ & 633 / 3 & 4.39 / 10.90 \\
+Removal (\%) & \texttt{E2\_ChemCluster} & $+0.0716$ & $+0.0704$ & $+0.1617$ & $+0.2032$ & 339 / 297 & 10.84 / 6.88 \\
+Removal (\%) & \texttt{E3\_MemFamily} & $-0.1346$ & $+0.0304$ & $+0.2809$ & $+0.2899$ & 534 / 102 & 13.41 / 17.29 \\
+Removal (\%) & \texttt{E4\_Intersection} & $+0.1157$ & $+0.5588$ & $+0.0607$ & $-0.0845$ & 244 / 392 & 12.00 / 12.54 \\
+Removal (\%) & \texttt{E5\_LOSO\_Study} & $-0.3114$ & $-0.1654$ & $+0.1940$ & $+0.0939$ & 503 / 133 & 13.76 / 23.16 \\
+Removal (\%) & \texttt{E6\_SetupGroup} & $-0.1055$ & $-0.1814$ & $+0.4394$ & $+0.3757$ & 635 / 1 & 7.32 / 34.38 \\
+$J_w$ (LMH) & \texttt{E1\_Random} & $+0.1438$ & $+0.1548$ & $-0.1479$ & $-0.1454$ & 461 / 6 & 0.84 / 0.13 \\
+$J_w$ (LMH) & \texttt{E2\_ChemCluster} & $-0.2156$ & $-0.1811$ & $+0.5461$ & $+0.4730$ & 197 / 270 & 0.41 / 0.89 \\
+$J_w$ (LMH) & \texttt{E3\_MemFamily} & $-0.0479$ & $+0.0529$ & $-0.0445$ & $+0.0319$ & 373 / 94 & 7.58 / 7.73 \\
+$J_w$ (LMH) & \texttt{E4\_Intersection} & $+0.2097$ & $+0.3897$ & $-0.0244$ & $-0.1642$ & 136 / 331 & 8.52 / 6.43 \\
+$J_w$ (LMH) & \texttt{E5\_LOSO\_Study} & $-0.0336$ & $-0.0328$ & $+0.1284$ & $+0.0491$ & 340 / 127 & 3.86 / 3.65 \\
+$J_w$ (LMH) & \texttt{E6\_SetupGroup} & $-0.0797$ & $-0.0609$ & $+0.3192$ & $+0.1016$ & 443 / 24 & 3.71 / 3.51 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig05_applicability_domain.png}
+    \caption{Applicability-domain scatter of XGBoost removal-rate absolute error against maximum Tanimoto similarity under \texttt{E2\_ChemCluster} (vertical dashed line at $0.35$).}
+    \label{fig:ad_diag}
+\end{figure}
+
+\subsection{Pipeline-Consistent TreeSHAP and Operating-Time Reliance}
+On full-fit XGBoost for removal rate (Fig.~\ref{fig:shap_imp}), the top features are \texttt{rdkit\_LabuteASA} (mean $|\mathrm{SHAP}| = 3.78\%$), \texttt{MB Zeta Potential} ($2.55\%$), \texttt{Operating Time (h)} ($2.48\%$), \texttt{proc\_is\_aquaporin\_module} ($2.22\%$), and \texttt{DS Concentration (M)} ($1.54\%$). Because the model relies substantially on \texttt{Operating Time (h)} ($2.48\%$ on full-fit removal rate), time-series measurements from the same setup must stay within one fold rather than straddling train and test splits.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig06_shap_feature_importance.png}
+    \caption{Top 15 features by mean $|\mathrm{SHAP}|$ on removal rate from the 33-feature pipeline.}
+    \label{fig:shap_imp}
+\end{figure} Summing mean $|\mathrm{SHAP}|$ across the seven steric-size descriptors (\texttt{Compound MW (g/mol)}, \texttt{rdkit\_MolWt}, \texttt{rdkit\_ExactMolWt}, \texttt{rdkit\_HeavyAtomCount}, \texttt{rdkit\_LabuteASA}, \texttt{rdkit\_BertzCT}, \texttt{rdkit\_MorganOnBits}) yields $7.67\%$ on full-fit removal rate and spans $6.37\%$--$9.47\%$ across splits (Table~\ref{tab:shap_summary}).
+
+\begin{table}[t]
+\centering
+\caption{Grouped Steric-Size and Operating-Time $|\mathrm{SHAP}|$ (Removal Rate)}
+\label{tab:shap_summary}
+\scriptsize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Regime} & \textbf{Steric Sum (\%)} & \textbf{Operating Time (\%)} \\
+\midrule
+\texttt{Full\_Fit} & 7.67 & 2.48 \\
+\texttt{E1\_Random} & 7.77 & 2.46 \\
+\texttt{E2\_ChemCluster} & 8.85 & 2.73 \\
+\texttt{E3\_MemFamily} & 7.34 & 1.86 \\
+\texttt{E4\_Intersection} & 6.37 & 1.86 \\
+\texttt{E5\_LOSO\_Study} & 9.47 & 2.56 \\
+\texttt{E6\_SetupGroup} & 8.10 & 3.08 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Limitations}
+Several limitations bound the interpretation of this study:
+\begin{enumerate}
+    \item \textbf{Extrapolation Limits and Post-Hoc Ridge Choice:} Models do not generalize reliably on pooled MAE to unseen membrane families, strict intersections, or most held-out studies without domain adaptation or experimental calibration, and \texttt{Ridge\_Bounded} ($\alpha = 100.0$ with clipping) was selected after an unregularized baseline exploded rather than before seeing fold failures.
+    \item \textbf{Fixed Tree Settings, Non-Independent Folds, and Provenance:} Tree hyperparameters were fixed without tuning, no external benchtop validation set was used, folds in \texttt{E4\_Intersection} overlap and \texttt{E3\_MemFamily} has only four folds, five membrane labels (61 rows across Reference IDs 16 and 19) lack full source-paper verification, and stereoisomeric pairs sharing 14-character InChIKey connectivity blocks (\texttt{VOXZDWNPVJITMN} and \texttt{QGXBDMJGAMFCBF}) require per-fold verification on the raw dataset.
+    \item \textbf{Secondary Compilation Scope:} All evaluations are conducted retrospectively on \emph{ChemEngML/MP\_FO\_ML} without prospective experiments.
+\end{enumerate}
+
+\section{Conclusion}
+Auditing FO machine learning models across six validation regimes shows that while tree ensembles fit random and chemical-cluster splits well for water flux ($R^2 = 0.8884$ with XGBoost at $\mathrm{MAE} = 0.69\,\mathrm{LMH}$ for 87 clusters), generalization degrades under strict membrane-family, intersection, and study-level holdouts alongside conformal under-coverage. Reporting multi-regime splits with skill ratios, fold spread, cluster-cutoff sensitivity, feature-space applicability-domain checks, and grouped feature attributions provides a realistic benchmark for FO modeling.
+
+\section*{Data and Code Availability}
+The source dataset \emph{ChemEngML/MP\_FO\_ML} is publicly available on Zenodo under DOI: \texttt{10.5281/zenodo.15748192} (CC-BY-4.0) \cite{jafari2025}. Before final submission, place the reproducible notebook and evaluation tables in a live anonymized repository and update the link here.
+
+\section*{Acknowledgment}
+The authors thank the maintainers of the \emph{ChemEngML/MP\_FO\_ML} dataset for making the benchmark publicly available.
+
+\begin{thebibliography}{99}
+
+\bibitem{jafari2025}
+M.~Jafari, C.~Tzirtzipi, A.~M. Aghdam, N.~M. Chahartagh, and B.~Castro Dominguez, ``AI-assisted prediction and optimization of micropollutants removal with forward osmosis membranes,'' \emph{J. Membr. Sci.}, vol. 733, p. 124346, 2025. DOI: 10.1016/j.memsci.2025.124346.
+
+\bibitem{jawad2021}
+J.~Jawad, A.~H. Hawari, and S.~J. Zaidi, ``Artificial neural network modeling of wastewater treatment and desalination using membrane processes: A review,'' \emph{Chem. Eng. J.}, vol. 419, p. 129540, 2021.
+
+\bibitem{fetanat2021}
+M.~Fetanat \emph{et al.}, ``Machine learning for design of thin-film nanocomposite membranes,'' \emph{Sep. Purif. Technol.}, vol. 270, p. 118383, 2021.
+
+\bibitem{jeong2021}
+N.~Jeong, T.~H. Chung, and T.~Tong, ``Predicting micropollutant removal by reverse osmosis and nanofiltration membranes: Is machine learning viable?'' \emph{Environ. Sci. Technol.}, vol. 55, no. 16, pp. 11348--11359, 2021.
+
+\bibitem{tampu2022}
+I.~E. Tampu, A.~Eklund, and N.~Haj-Hosseini, ``Inflation of test accuracy due to data leakage in deep learning-based classification of OCT images,'' \emph{Sci. Data}, vol. 9, p. 580, 2022.
+
+\bibitem{angelopoulos2023}
+A.~N. Angelopoulos and S.~Bates, ``Conformal prediction: A gentle introduction,'' \emph{Found. Trends Mach. Learn.}, vol. 16, no. 4, pp. 494--591, 2023.
+
+\bibitem{barber2021}
+R.~F. Barber, E.~J. Cand\`{e}s, A.~Ramdas, and R.~J. Tibshirani, ``The limits of distribution-free conditional predictive inference,'' \emph{Inf. Inference}, vol. 10, no. 2, pp. 455--482, 2021.
+
+\bibitem{lundberg2020}
+S.~M. Lundberg \emph{et al.}, ``From local explanations to global understanding with explainable AI for trees,'' \emph{Nat. Mach. Intell.}, vol. 2, no. 1, pp. 56--67, 2020.
+
+\bibitem{aas2021}
+K.~Aas, M.~Jullum, and A.~L{\o}land, ``Explaining individual predictions when features are dependent: More accurate approximations to Shapley values,'' \emph{Artif. Intell.}, vol. 298, p. 103502, 2021.
+
+\bibitem{molnar2022}
+C.~Molnar \emph{et al.}, ``General pitfalls of model-agnostic interpretation methods for machine learning models,'' in \emph{xxAI - Beyond Explainable AI}, Springer, 2022, pp. 39--68.
+
+\bibitem{nguyen2023}
+D.~V. Nguyen and A.~Jang, ``Machine learning-based real-time prediction of micropollutant behaviour in forward osmosis membrane (waste)water treatment,'' \emph{J. Clean. Prod.}, vol. 389, p. 136023, 2023. DOI: 10.1016/j.jclepro.2023.136023.
+
+\bibitem{novello2024}
+P.~Novello, J.~Dalmau, and L.~Andeol, ``Out-of-distribution detection should use conformal prediction (and vice-versa?),'' \emph{arXiv preprint arXiv:2403.11532}, 2024.
+
+\bibitem{nanopoulos2025}
+A.~Nanopoulos and K.~Buza, ``Conformal prediction for out-of-distribution time-series classification,'' \emph{Appl. Intell.}, vol. 55, no. 11, p. 823, 2025. DOI: 10.1007/s10489-025-06708-7.
+
+\bibitem{vantilborg2022}
+D.~van Tilborg, A.~Alenicheva, and F.~Grisoni, ``Exposing the limitations of molecular machine learning with activity cliffs,'' \emph{J. Chem. Inf. Model.}, vol. 62, no. 23, pp. 5938--5951, 2022.
+
+\bibitem{muratov2020}
+E.~N. Muratov \emph{et al.}, ``QSAR without borders,'' \emph{Chem. Soc. Rev.}, vol. 49, no. 11, pp. 3525--3564, 2020.
+
+\bibitem{bajorath2023}
+J.~Bajorath, ``Impact of applicability domains to generative artificial intelligence,'' \emph{ACS Omega}, vol. 8, no. 25, pp. 23148--23156, 2023.
+
+\bibitem{romano2020}
+Y.~Romano, R.~F. Barber, C.~Sabatti, and E.~J. Cand\`{e}s, ``With malice toward none: Assessing uncertainty via equalized coverage,'' \emph{Harv. Data Sci. Rev.}, vol. 2, no. 2, 2020.
+
+\bibitem{chen2020}
+H.~Chen, J.~D. Janizek, S.~Lundberg, and S.-I. Lee, ``True to the model or true to the data?'' \emph{arXiv preprint arXiv:2006.16234}, 2020. DOI: 10.48550/arXiv.2006.16234.
+
+\bibitem{roberts2017}
+D.~R. Roberts \emph{et al.}, ``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure,'' \emph{Ecography}, vol. 40, no. 8, pp. 913--929, 2017.
+
+\bibitem{kapoor2023}
+S.~Kapoor and A.~Narayanan, ``Leakage and the reproducibility crisis in machine-learning-based science,'' \emph{Patterns}, vol. 4, no. 9, p. 100804, 2023.
+
+\bibitem{lei2018}
+J.~Lei, M.~G'Sell, A.~Rinaldo, R.~J. Tibshirani, and L.~Wasserman, ``Distribution-free predictive inference for regression,'' \emph{J. Amer. Statist. Assoc.}, vol. 113, no. 523, pp. 1094--1111, 2018.
+
+\bibitem{butina1999}
+D.~Butina, ``Unsupervised data base clustering based on daylight's fingerprint and Tanimoto similarity: A fast and automated way to cluster small and large data sets,'' \emph{J. Chem. Inf. Comput. Sci.}, vol. 39, no. 4, pp. 747--750, 1999.
+
+\bibitem{rogers2010}
+D.~Rogers and M.~Hahn, ``Extended-connectivity fingerprints,'' \emph{J. Chem. Inf. Model.}, vol. 50, no. 5, pp. 742--754, 2010.
+
+\bibitem{pedregosa2011}
+F.~Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+
+\bibitem{chen2016}
+T.~Chen and C.~Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowl. Discov. Data Min.}, 2016, pp. 785--794.
+
+\bibitem{ke2017}
+G.~Ke \emph{et al.}, ``LightGBM: A highly efficient gradient boosting decision tree,'' in \emph{Adv. Neural Inf. Process. Syst.}, vol. 30, 2017, pp. 3146--3154.
+
+\end{thebibliography}
+
+\end{document}
